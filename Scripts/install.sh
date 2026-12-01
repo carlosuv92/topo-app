@@ -21,9 +21,26 @@ pkill -f "$APP_NAME.app/Contents/MacOS" >/dev/null 2>&1 || true
 sleep 1
 
 echo "▸ Instalando en $APP_DEST"
-rm -rf "$APP_DEST"
-cp -R "$APP_SRC" "$APP_DEST"
-xattr -dr com.apple.quarantine "$APP_DEST" >/dev/null 2>&1 || true
+
+# Si la app existente pertenece a root (por ejemplo, porque se instaló con el
+# .pkg), el usuario no puede reemplazarla. En ese caso se usa el diálogo nativo
+# de macOS para pedir la contraseña una vez.
+needs_admin() {
+  [[ -e "$APP_DEST" && ! -w "$APP_DEST/Contents" ]]
+}
+
+if needs_admin; then
+  echo "  (la versión instalada es del sistema: pidiendo autorización…)"
+  CMD="rm -rf '$APP_DEST' && cp -R '$APP_SRC' '$APP_DEST'"
+  CMD="$CMD && chown -R '$(id -un)':'$(id -gn)' '$APP_DEST'"
+  CMD="$CMD && xattr -dr com.apple.quarantine '$APP_DEST'"
+  ESCAPED=$(printf '%s' "$CMD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  osascript -e "do shell script \"$ESCAPED\" with administrator privileges" >/dev/null
+else
+  rm -rf "$APP_DEST"
+  cp -R "$APP_SRC" "$APP_DEST"
+  xattr -dr com.apple.quarantine "$APP_DEST" >/dev/null 2>&1 || true
+fi
 
 echo "▸ Enlazando el comando «${CLI_NAME}»"
 BIN="$APP_DEST/Contents/MacOS/$EXEC_NAME"
