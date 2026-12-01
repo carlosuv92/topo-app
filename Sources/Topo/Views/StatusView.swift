@@ -5,135 +5,220 @@ struct StatusView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider().opacity(0.5)
-            ScrollView {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 280), spacing: 12)],
-                    spacing: 12
-                ) {
-                    cpuCard
-                    memoryCard
-                    diskCard
-                    networkCard
-                    batteryCard
-                    machineCard
-                    processesCard
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 3) {
+            SectionHeader(section: .status) {
                 HStack(spacing: 7) {
-                    Image(systemName: Section.status.symbol)
-                        .foregroundStyle(Palette.status)
-                    Text(Section.status.title)
-                        .font(.system(size: 19, weight: .semibold))
+                    Circle()
+                        .fill(Palette.clean)
+                        .frame(width: 7, height: 7)
+                    Text("En vivo · 1s")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
                 }
-                Text(Section.status.subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(Color.primary.opacity(0.055)))
+                .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
             }
-            Spacer()
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(Palette.clean)
-                    .frame(width: 6, height: 6)
-                Text("En vivo")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+
+            Divider().opacity(0.45)
+
+            ScrollView {
+                VStack(spacing: 14) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 270), spacing: 12)],
+                        spacing: 12
+                    ) {
+                        cpuCard
+                        memoryCard
+                        diskCard
+                    }
+
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 270), spacing: 12)],
+                        spacing: 12
+                    ) {
+                        coresCard
+                        networkCard
+                        batteryCard
+                    }
+
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 340), spacing: 12)],
+                        spacing: 12
+                    ) {
+                        processesCard
+                        machineCard
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(Color.primary.opacity(0.05)))
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 34)
-        .padding(.bottom, 14)
+        .onAppear { monitor.beginDetailedMonitoring() }
+        .onDisappear { monitor.endDetailedMonitoring() }
     }
 
-    // MARK: - Tarjetas
+    // MARK: - Fila Hero
 
     private var cpuCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
+        Card(tint: Palette.status) {
+            VStack(alignment: .leading, spacing: 12) {
                 cardTitle("CPU", symbol: "cpu", tint: Palette.status)
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text("\(Int(monitor.metrics.cpu * 100))")
-                        .font(.system(size: 30, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    Text("%")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(monitor.metrics.coreCount) núcleos")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                }
-                Sparkline(values: monitor.metrics.cpuHistory, tint: Palette.status)
-                    .frame(height: 44)
+
                 HStack(spacing: 14) {
-                    load(label: "1m", value: monitor.metrics.load1)
-                    load(label: "5m", value: monitor.metrics.load5)
-                    load(label: "15m", value: monitor.metrics.load15)
+                    RingGauge(
+                        value: monitor.metrics.cpu,
+                        tint: Palette.status,
+                        size: 52,
+                        lineWidth: 6,
+                        label: "\(Int(monitor.metrics.cpu * 100))%"
+                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(monitor.metrics.coreCount) núcleos activos")
+                            .font(.system(size: 12, weight: .medium))
+                        HStack(spacing: 12) {
+                            load(label: "1m", value: monitor.metrics.load1)
+                            load(label: "5m", value: monitor.metrics.load5)
+                            load(label: "15m", value: monitor.metrics.load15)
+                        }
+                    }
+                    Spacer(minLength: 0)
                 }
+
+                Sparkline(values: monitor.metrics.cpuHistory, tint: Palette.status, normalizedMax: 1.0)
+                    .frame(height: 40)
             }
         }
     }
 
     private var memoryCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
+        let total = max(Double(monitor.metrics.memoryTotal), 1)
+        let activeFrac = Double(monitor.metrics.memoryActive) / total
+        let wiredFrac = Double(monitor.metrics.memoryWired) / total
+        let compressedFrac = Double(monitor.metrics.memoryCompressed) / total
+
+        return Card(tint: Palette.optimize) {
+            VStack(alignment: .leading, spacing: 12) {
                 cardTitle("Memoria", symbol: "memorychip", tint: Palette.optimize)
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(monitor.metrics.memoryUsed.bytes)
-                        .font(.system(size: 24, weight: .semibold, design: .rounded))
-                        .contentTransition(.numericText())
-                    Text("de \(monitor.metrics.memoryTotal.bytes)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+
+                HStack(spacing: 14) {
+                    RingGauge(
+                        value: monitor.metrics.memoryFraction,
+                        tint: Palette.optimize,
+                        size: 52,
+                        lineWidth: 6,
+                        label: "\(Int(monitor.metrics.memoryFraction * 100))%"
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(monitor.metrics.memoryUsed.bytes)
+                            .font(.system(size: 19, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                        Text("de \(monitor.metrics.memoryTotal.bytes) RAM")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
-                MetricBar(value: monitor.metrics.memoryFraction, tint: Palette.optimize, height: 7)
-                HStack {
-                    Text("\(Int(monitor.metrics.memoryFraction * 100))% en uso")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(monitor.metrics.diskFree.bytes) libres en disco")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+
+                GeometryReader { proxy in
+                    HStack(spacing: 1.5) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Palette.optimize)
+                            .frame(width: max(proxy.size.width * activeFrac, activeFrac > 0 ? 2 : 0))
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Palette.software)
+                            .frame(width: max(proxy.size.width * wiredFrac, wiredFrac > 0 ? 2 : 0))
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Palette.analyze)
+                            .frame(width: max(proxy.size.width * compressedFrac, compressedFrac > 0 ? 2 : 0))
+                        Spacer(minLength: 0)
+                    }
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    .clipShape(Capsule())
                 }
-                Sparkline(values: monitor.metrics.memoryHistory, tint: Palette.optimize)
-                    .frame(height: 32)
+                .frame(height: 7)
+
+                HStack(spacing: 10) {
+                    legendDot("Activa", monitor.metrics.memoryActive.bytes, Palette.optimize)
+                    legendDot("Cableada", monitor.metrics.memoryWired.bytes, Palette.software)
+                    legendDot("Compr.", monitor.metrics.memoryCompressed.bytes, Palette.analyze)
+                }
             }
         }
     }
 
     private var diskCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
+        Card(tint: Palette.analyze) {
+            VStack(alignment: .leading, spacing: 12) {
                 cardTitle("Disco", symbol: "internaldrive", tint: Palette.analyze)
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(monitor.metrics.diskFree.bytes)
-                        .font(.system(size: 24, weight: .semibold, design: .rounded))
-                        .contentTransition(.numericText())
-                    Text("libres")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+
+                HStack(spacing: 14) {
+                    RingGauge(
+                        value: monitor.metrics.diskFraction,
+                        tint: Palette.analyze,
+                        size: 52,
+                        lineWidth: 6,
+                        label: "\(Int(monitor.metrics.diskFraction * 100))%"
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(monitor.metrics.diskFree.bytes)
+                            .font(.system(size: 19, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                        Text("disponibles de \(monitor.metrics.diskTotal.bytes)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
+
                 MetricBar(value: monitor.metrics.diskFraction, tint: Palette.analyze, height: 7)
+
                 HStack {
-                    Text("\(Int(monitor.metrics.diskFraction * 100))% ocupado")
+                    Text("Ocupado: \((max(monitor.metrics.diskTotal - monitor.metrics.diskFree, 0)).bytes)")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("Total \(monitor.metrics.diskTotal.bytes)")
+                    Text("APFS")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    // MARK: - Fila Intermedia
+
+    private var coresCard: some View {
+        let cores = monitor.metrics.cpuCores
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                cardTitle("Carga por núcleo", symbol: "square.grid.3x2", tint: Palette.status)
+
+                if cores.isEmpty {
+                    Text("Midiendo núcleos…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                } else {
+                    HStack(alignment: .bottom, spacing: 5) {
+                        ForEach(Array(cores.enumerated()), id: \.offset) { _, usage in
+                            VStack(spacing: 4) {
+                                GeometryReader { proxy in
+                                    ZStack(alignment: .bottom) {
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(Color.primary.opacity(0.07))
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(usage > 0.75 ? Palette.status : (usage > 0.4 ? Palette.analyze : Palette.clean))
+                                            .frame(height: max(proxy.size.height * usage, 3))
+                                            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: usage)
+                                    }
+                                }
+                                .frame(height: 58)
+                            }
+                        }
+                    }
+                    Text("\(cores.count) hilos lógicos monitorizados")
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
@@ -143,50 +228,51 @@ struct StatusView: View {
 
     private var networkCard: some View {
         Card {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 11) {
                 cardTitle("Red", symbol: "network", tint: Palette.software)
-                HStack(spacing: 18) {
-                    VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.down")
-                                .font(.system(size: 8, weight: .bold))
+                                .font(.system(size: 8.5, weight: .bold))
                                 .foregroundStyle(Palette.software)
                             Text(speed(monitor.metrics.netDown))
-                                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                                .font(.system(size: 16.5, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                         }
                         Text("descarga")
                             .font(.system(size: 9.5))
                             .foregroundStyle(.tertiary)
                     }
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.up")
-                                .font(.system(size: 8, weight: .bold))
+                                .font(.system(size: 8.5, weight: .bold))
                                 .foregroundStyle(Palette.optimize)
                             Text(speed(monitor.metrics.netUp))
-                                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                                .font(.system(size: 16.5, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                         }
                         Text("subida")
                             .font(.system(size: 9.5))
                             .foregroundStyle(.tertiary)
                     }
+                    Spacer(minLength: 0)
                 }
                 Sparkline(values: monitor.metrics.netDownHistory, tint: Palette.software)
-                    .frame(height: 34)
+                    .frame(height: 36)
             }
         }
     }
 
     private var batteryCard: some View {
         Card {
-            VStack(alignment: .leading, spacing: 10) {
-                cardTitle("Batería", symbol: "battery.75", tint: Palette.clean)
+            VStack(alignment: .leading, spacing: 11) {
+                cardTitle("Batería y energía", symbol: "battery.75", tint: Palette.clean)
                 if let level = monitor.metrics.batteryLevel {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text("\(level)")
-                            .font(.system(size: 30, weight: .semibold, design: .rounded))
+                            .font(.system(size: 28, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                         Text("%")
                             .font(.system(size: 14, weight: .medium))
@@ -205,14 +291,53 @@ struct StatusView: View {
                         height: 7
                     )
                 } else {
-                    Text("Este Mac no reporta batería.")
+                    Text("Conectado a corriente alterna (sin batería).")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 10)
                 }
-                Text("Encendido hace \(uptime)")
+                Text("Tiempo encendido: \(uptime)")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    // MARK: - Fila Inferior
+
+    private var processesCard: some View {
+        let maxCPU = max(monitor.metrics.processes.map(\.cpu).max() ?? 100, 100)
+        return Card {
+            VStack(alignment: .leading, spacing: 10) {
+                cardTitle("Procesos con más CPU", symbol: "list.bullet.rectangle", tint: Palette.analyze)
+                if monitor.metrics.processes.isEmpty {
+                    Text("Midiendo procesos…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.vertical, 10)
+                } else {
+                    ForEach(monitor.metrics.processes.prefix(6)) { process in
+                        HStack(spacing: 10) {
+                            Text(process.name)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            Text(String(format: "%.1f%%", process.cpu))
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .frame(width: 52, alignment: .trailing)
+
+                            MetricBar(
+                                value: process.cpu / maxCPU,
+                                tint: Palette.analyze,
+                                height: 5
+                            )
+                            .frame(width: 72)
+                        }
+                    }
+                }
             }
         }
     }
@@ -221,48 +346,12 @@ struct StatusView: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 cardTitle("Equipo", symbol: "desktopcomputer", tint: Palette.optimize)
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 7) {
                     infoRow("Chip", monitor.metrics.chipName)
-                    infoRow("Núcleos", "\(monitor.metrics.coreCount)")
+                    infoRow("Núcleos", "\(monitor.metrics.coreCount) lógicos")
                     infoRow("Memoria", monitor.metrics.memoryTotal.bytes)
                     infoRow("Sistema", ProcessInfo.processInfo.operatingSystemVersionString)
-                }
-            }
-        }
-    }
-
-    private var processesCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 9) {
-                cardTitle("Procesos con más CPU", symbol: "list.bullet.rectangle", tint: Palette.analyze)
-                if monitor.metrics.processes.isEmpty {
-                    Text("Midiendo…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                } else {
-                    ForEach(monitor.metrics.processes.prefix(5)) { process in
-                        HStack(spacing: 8) {
-                            Text(process.name)
-                                .font(.system(size: 11))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
-                            Text(String(format: "%.1f%%", process.cpu))
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .frame(width: 46, alignment: .trailing)
-                            GeometryReader { proxy in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.primary.opacity(0.06))
-                                    Capsule()
-                                        .fill(Palette.analyze.opacity(0.75))
-                                        .frame(width: max(proxy.size.width * min(process.cpu / 100, 1), 2))
-                                }
-                            }
-                            .frame(width: 60, height: 4)
-                        }
-                    }
+                    infoRow("Actividad", uptime)
                 }
             }
         }
@@ -273,37 +362,47 @@ struct StatusView: View {
     private func cardTitle(_ title: String, symbol: String, tint: Color) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(tint)
             Text(title)
                 .font(.system(size: 10.5, weight: .semibold))
                 .textCase(.uppercase)
-                .tracking(0.5)
+                .tracking(0.55)
                 .foregroundStyle(.secondary)
             Spacer()
+        }
+    }
+
+    private func legendDot(_ label: String, _ value: String, _ tint: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(tint).frame(width: 5.5, height: 5.5)
+            Text("\(label) \(value)")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 
     private func load(label: String, value: Double) -> some View {
         HStack(spacing: 3) {
             Text(label)
-                .font(.system(size: 9))
+                .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
             Text(String(format: "%.2f", value))
-                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 10) {
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-                .frame(width: 52, alignment: .leading)
+                .frame(width: 62, alignment: .leading)
             Text(value)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)

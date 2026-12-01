@@ -64,16 +64,22 @@ enum SafetyPolicy {
         if isProtected(url) { return false }
 
         let target = url.standardizedFileURL.path
+        let resolvedURL = url.resolvingSymlinksInPath()
+        let resolved = resolvedURL.path
+
+        if isProtected(resolvedURL) { return false }
+
         for root in roots {
             let base = root.standardizedFileURL.path
-            let isSame = allowSame && base == target
-            let isChild = target.hasPrefix(base + "/")
+            let resolvedBase = root.resolvingSymlinksInPath().path
+            let isSame = allowSame && (base == target || resolvedBase == resolved)
+            let isChild = target.hasPrefix(base + "/") || resolved.hasPrefix(resolvedBase + "/")
             guard isSame || isChild else { continue }
 
             // A path can look contained but resolve elsewhere through a
-            // symlinked parent. Re-check after resolution.
-            let resolved = url.resolvingSymlinksInPath().path
-            if resolved == target || resolved.hasPrefix(base + "/") {
+            // symlinked parent. Re-check after resolution against resolved base.
+            if (allowSame && (resolved == target || resolved == resolvedBase))
+                || resolved.hasPrefix(resolvedBase + "/") {
                 return true
             }
         }

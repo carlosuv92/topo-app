@@ -33,11 +33,11 @@ struct TopoApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(monitor)
-                .frame(minWidth: 980, minHeight: 640)
+                .frame(minWidth: 1000, minHeight: 660)
                 .task { monitor.start() }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1120, height: 740)
+        .defaultSize(width: 1140, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .help) {
@@ -87,72 +87,151 @@ private struct MenuBarPanel: View {
     @EnvironmentObject private var monitor: SystemMonitor
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Estado del Mac")
-                    .font(.system(size: 13, weight: .semibold))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                AppIconMark(size: 24)
+                VStack(alignment: .leading, spacing: -1) {
+                    Text("Topo")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Text(monitor.metrics.chipName)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer()
                 Button {
                     NSApp.activate(ignoringOtherApps: true)
-                    NSApp.windows.first?.makeKeyAndOrderFront(nil)
+                    NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
                 } label: {
                     Image(systemName: "macwindow")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(6)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .help("Abrir ventana principal")
             }
 
-            row(
-                label: "CPU",
-                value: "\(Int(monitor.metrics.cpu * 100))%",
-                fraction: monitor.metrics.cpu,
-                tint: Palette.status
-            )
-            row(
-                label: "Memoria",
-                value: "\(monitor.metrics.memoryUsed.bytes) / \(monitor.metrics.memoryTotal.bytes)",
-                fraction: monitor.metrics.memoryFraction,
-                tint: Palette.optimize
-            )
-            row(
-                label: "Disco",
-                value: "\(monitor.metrics.diskFree.bytes) libres",
-                fraction: monitor.metrics.diskFraction,
-                tint: Palette.analyze
-            )
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                spacing: 8
+            ) {
+                miniTile(
+                    title: "CPU",
+                    value: "\(Int(monitor.metrics.cpu * 100))%",
+                    detail: "\(monitor.metrics.coreCount) núcleos",
+                    fraction: monitor.metrics.cpu,
+                    tint: Palette.status
+                )
+                miniTile(
+                    title: "Memoria",
+                    value: monitor.metrics.memoryUsed.bytes,
+                    detail: "de \(monitor.metrics.memoryTotal.bytes)",
+                    fraction: monitor.metrics.memoryFraction,
+                    tint: Palette.optimize
+                )
+                miniTile(
+                    title: "Disco",
+                    value: monitor.metrics.diskFree.bytes,
+                    detail: "libres",
+                    fraction: monitor.metrics.diskFraction,
+                    tint: Palette.analyze
+                )
+                miniTile(
+                    title: "Red",
+                    value: "↓ \(Int64(max(monitor.metrics.netDown, 0)).bytes)/s",
+                    detail: "↑ \(Int64(max(monitor.metrics.netUp, 0)).bytes)/s",
+                    fraction: nil,
+                    tint: Palette.software
+                )
+            }
 
             if let level = monitor.metrics.batteryLevel {
-                HStack {
-                    Text("Batería").font(.system(size: 11)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Image(systemName: monitor.metrics.batteryCharging ? "battery.100.bolt" : "battery.75")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.clean)
+                    Text("Batería")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(level)%\(monitor.metrics.batteryCharging ? " ⚡︎" : "")")
+                    Text("\(level)%\(monitor.metrics.batteryCharging ? " · Cargando" : "")")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                )
             }
 
-            Divider()
+            Divider().opacity(0.6)
 
-            Button("Salir de Topo") {
-                NSApp.terminate(nil)
+            HStack {
+                Button("Abrir Topo") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.clean)
+
+                Spacer()
+
+                Button("Salir") {
+                    NSApp.terminate(nil)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
         }
         .padding(14)
-        .frame(width: 270)
+        .frame(width: 296)
+        .onAppear { monitor.beginDetailedMonitoring() }
+        .onDisappear { monitor.endDetailedMonitoring() }
     }
 
-    private func row(label: String, value: String, fraction: Double, tint: Color) -> some View {
+    private func miniTile(
+        title: String,
+        value: String,
+        detail: String,
+        fraction: Double?,
+        tint: Color
+    ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 Spacer()
-                Text(value)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                Circle()
+                    .fill(tint)
+                    .frame(width: 6, height: 6)
             }
-            MetricBar(value: fraction, tint: tint, height: 4)
+            Text(value)
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+            if let fraction {
+                MetricBar(value: fraction, tint: tint, height: 4)
+            }
+            Text(detail)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
         }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Palette.hairline, lineWidth: 0.75)
+        )
     }
 }

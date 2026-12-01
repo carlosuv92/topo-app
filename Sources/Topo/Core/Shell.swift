@@ -34,20 +34,37 @@ enum Shell {
         let lock = NSLock()
         var outData = Data()
         var errData = Data()
+        let pipeGroup = DispatchGroup()
+        let termSemaphore = DispatchSemaphore(value: 0)
 
+        pipeGroup.enter()
         outPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
-            guard !chunk.isEmpty else { return }
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                pipeGroup.leave()
+                return
+            }
             lock.lock()
             outData.append(chunk)
             lock.unlock()
         }
+
+        pipeGroup.enter()
         errPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
-            guard !chunk.isEmpty else { return }
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                pipeGroup.leave()
+                return
+            }
             lock.lock()
             errData.append(chunk)
             lock.unlock()
+        }
+
+        process.terminationHandler = { _ in
+            termSemaphore.signal()
         }
 
         do {
@@ -55,22 +72,24 @@ enum Shell {
         } catch {
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
+            process.terminationHandler = nil
+            pipeGroup.leave()
+            pipeGroup.leave()
             return ShellResult(status: -1, stdout: "", stderr: error.localizedDescription)
         }
 
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
-            usleep(20_000)
-        }
-        if process.isRunning {
+        if termSemaphore.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
-            usleep(150_000)
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            if termSemaphore.wait(timeout: .now() + 0.15) == .timedOut && process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
         }
         process.waitUntilExit()
+        _ = pipeGroup.wait(timeout: .now() + 0.5)
 
         outPipe.fileHandleForReading.readabilityHandler = nil
         errPipe.fileHandleForReading.readabilityHandler = nil
+        process.terminationHandler = nil
 
         lock.lock()
         let out = String(data: outData, encoding: .utf8) ?? ""

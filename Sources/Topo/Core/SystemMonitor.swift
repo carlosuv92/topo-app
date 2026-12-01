@@ -12,9 +12,13 @@ struct ProcessSample: Identifiable, Hashable {
 
 struct Metrics {
     var cpu: Double = 0
+    var cpuCores: [Double] = []
     var cpuHistory: [Double] = []
 
     var memoryUsed: Int64 = 0
+    var memoryActive: Int64 = 0
+    var memoryWired: Int64 = 0
+    var memoryCompressed: Int64 = 0
     var memoryTotal: Int64 = 0
     var memoryHistory: [Double] = []
 
@@ -52,8 +56,8 @@ struct Metrics {
     }
 }
 
-/// Samples system metrics once per second on the main run loop.
-/// Mach calls are cheap; only `ps` runs off the main thread.
+/// Samples system metrics on the main run loop.
+/// Mach calls are sub-millisecond; `/bin/ps` only runs while a detailed view is visible.
 @MainActor
 final class SystemMonitor: ObservableObject {
     @Published private(set) var metrics = Metrics()
@@ -62,6 +66,8 @@ final class SystemMonitor: ObservableObject {
     private var cpuSampler = CPUSampler()
     private var lastNet: (down: Double, up: Double, at: Date)?
     private var tick = 0
+    private var detailSubscribers = 0
+    private var isRefreshingProcesses = false
 
     init() {
         metrics.memoryTotal = Int64(ProcessInfo.processInfo.physicalMemory)
@@ -69,13 +75,14 @@ final class SystemMonitor: ObservableObject {
         metrics.coreCount = ProcessInfo.processInfo.processorCount
         metrics.chipName = Self.chipName()
         refreshDisk()
+        sampleBattery()
     }
 
     func start() {
         guard timer == nil else { return }
-        sample()
+        sample(forceDetails: false)
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.sample() }
+            Task { @MainActor in self?.sample(forceDetails: false) }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -86,41 +93,59 @@ final class SystemMonitor: ObservableObject {
         timer = nil
     }
 
-    private func sample() {
-        tick += 1
+    func beginDetailedMonitoring() {
+        detailSubscribers += 1
+        if detailSubscribers == 1 {
+            sample(forceDetails: true)
+        }
+    }
 
-        let cpu = cpuSampler.sample()
-        metrics.cpu = cpu
-        push(&metrics.cpuHistory, cpu)
+    func endDetailedMonitoring() {
+        detailSubscribers = max(0, detailSubscribers - 1)
+    }
+
+    private func sample(forceDetails: Bool) {
+        tick += 1
+        let detailed = forceDetails || detailSubscribers > 0
+
+        let cpuSample = cpuSampler.sample()
+        metrics.cpu = cpuSample.average
+        metrics.cpuCores = cpuSample.cores
+        push(&metrics.cpuHistory, cpuSample.average)
 
         sampleMemory()
 
-        if let net = NetworkSampler.sample() {
-            if let previous = lastNet {
-                let dt = max(Date().timeIntervalSince(previous.at), 0.1)
-                metrics.netDown = max((net.down - previous.down) / dt, 0)
-                metrics.netUp = max((net.up - previous.up) / dt, 0)
+        if detailed {
+            if let net = NetworkSampler.sample() {
+                if let previous = lastNet {
+                    let dt = max(Date().timeIntervalSince(previous.at), 0.1)
+                    metrics.netDown = max((net.down - previous.down) / dt, 0)
+                    metrics.netUp = max((net.up - previous.up) / dt, 0)
+                }
+                lastNet = (net.down, net.up, Date())
             }
-            lastNet = (net.down, net.up, Date())
+            push(&metrics.netDownHistory, metrics.netDown)
+            push(&metrics.netUpHistory, metrics.netUp)
+
+            var loads = [Double](repeating: 0, count: 3)
+            if getloadavg(&loads, 3) == 3 {
+                metrics.load1 = loads[0]
+                metrics.load5 = loads[1]
+                metrics.load15 = loads[2]
+            }
+
+            metrics.uptime = ProcessInfo.processInfo.systemUptime
+            sampleBattery()
+
+            if forceDetails || tick % 3 == 1 {
+                refreshProcesses()
+            }
+        } else if tick % 15 == 0 {
+            sampleBattery()
         }
-        push(&metrics.netDownHistory, metrics.netDown)
-        push(&metrics.netUpHistory, metrics.netUp)
 
-        var loads = [Double](repeating: 0, count: 3)
-        if getloadavg(&loads, 3) == 3 {
-            metrics.load1 = loads[0]
-            metrics.load5 = loads[1]
-            metrics.load15 = loads[2]
-        }
-
-        metrics.uptime = ProcessInfo.processInfo.systemUptime
-        sampleBattery()
-
-        if tick % 5 == 0 {
+        if forceDetails || tick % 10 == 0 {
             refreshDisk()
-        }
-        if tick % 3 == 1 {
-            refreshProcesses()
         }
     }
 
@@ -144,6 +169,9 @@ final class SystemMonitor: ObservableObject {
         let wired = Int64(stats.wire_count) * page
         let compressed = Int64(stats.compressor_page_count) * page
 
+        metrics.memoryActive = active
+        metrics.memoryWired = wired
+        metrics.memoryCompressed = compressed
         metrics.memoryUsed = active + wired + compressed
         push(&metrics.memoryHistory, metrics.memoryFraction)
     }
@@ -185,40 +213,47 @@ final class SystemMonitor: ObservableObject {
     }
 
     private func refreshProcesses() {
-        Task.detached(priority: .utility) {
-            let result = Shell.run(
-                "/bin/ps",
-                ["-A", "-o", "pid=,ucomm=,%cpu=,%mem=", "-r"],
-                timeout: 5
-            )
+        guard !isRefreshingProcesses else { return }
+        isRefreshingProcesses = true
 
-            var totals: [String: (pid: Int, cpu: Double, memory: Double)] = [:]
+        Task { [weak self] in
+            let samples = await Task.detached(priority: .utility) {
+                let result = Shell.run(
+                    "/bin/ps",
+                    ["-A", "-o", "pid=,ucomm=,%cpu=,%mem=", "-r"],
+                    timeout: 5
+                )
 
-            for line in result.stdout.split(separator: "\n") {
-                let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-                guard parts.count >= 4,
-                      let pid = Int(parts[0]),
-                      let cpu = Double(parts[parts.count - 2]),
-                      let memory = Double(parts[parts.count - 1])
-                else { continue }
+                var totals: [String: (pid: Int, cpu: Double, memory: Double)] = [:]
 
-                let name = parts[1..<(parts.count - 2)].joined(separator: " ")
-                guard !name.isEmpty else { continue }
+                for line in result.stdout.split(separator: "\n") {
+                    let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+                    guard parts.count >= 4,
+                          let pid = Int(parts[0]),
+                          let cpu = Double(parts[parts.count - 2]),
+                          let memory = Double(parts[parts.count - 1])
+                    else { continue }
 
-                if let existing = totals[name] {
-                    totals[name] = (existing.pid, existing.cpu + cpu, existing.memory + memory)
-                } else {
-                    totals[name] = (pid, cpu, memory)
+                    let name = parts[1..<(parts.count - 2)].joined(separator: " ")
+                    guard !name.isEmpty else { continue }
+
+                    if let existing = totals[name] {
+                        totals[name] = (existing.pid, existing.cpu + cpu, existing.memory + memory)
+                    } else {
+                        totals[name] = (pid, cpu, memory)
+                    }
                 }
-            }
 
-            let samples = totals
-                .map { ProcessSample(pid: $0.value.pid, name: $0.key, cpu: $0.value.cpu, memory: $0.value.memory) }
-                .sorted { $0.cpu > $1.cpu }
-                .prefix(6)
-                .map { $0 }
+                return totals
+                    .map { ProcessSample(pid: $0.value.pid, name: $0.key, cpu: $0.value.cpu, memory: $0.value.memory) }
+                    .sorted { $0.cpu > $1.cpu }
+                    .prefix(6)
+                    .map { $0 }
+            }.value
 
-            await MainActor.run { self.metrics.processes = samples }
+            guard let self else { return }
+            self.metrics.processes = samples
+            self.isRefreshingProcesses = false
         }
     }
 
@@ -244,7 +279,7 @@ final class SystemMonitor: ObservableObject {
 struct CPUSampler {
     private var previous: [(busy: Double, total: Double)] = []
 
-    mutating func sample() -> Double {
+    mutating func sample() -> (average: Double, cores: [Double]) {
         var information: processor_info_array_t?
         var infoCount: mach_msg_type_number_t = 0
         var cpuCount: natural_t = 0
@@ -257,7 +292,7 @@ struct CPUSampler {
             &infoCount
         )
 
-        guard result == KERN_SUCCESS, let information else { return 0 }
+        guard result == KERN_SUCCESS, let information else { return (0, []) }
 
         defer {
             vm_deallocate(
@@ -281,18 +316,22 @@ struct CPUSampler {
 
         defer { previous = current }
 
-        guard previous.count == current.count, !current.isEmpty else { return 0 }
+        guard previous.count == current.count, !current.isEmpty else {
+            return (0, Array(repeating: 0, count: current.count))
+        }
 
         var usage = 0.0
+        var cores: [Double] = []
+        cores.reserveCapacity(current.count)
         for index in current.indices {
             let deltaBusy = current[index].busy - previous[index].busy
             let deltaTotal = current[index].total - previous[index].total
-            if deltaTotal > 0 {
-                usage += max(min(deltaBusy / deltaTotal, 1), 0)
-            }
+            let coreUsage = deltaTotal > 0 ? max(min(deltaBusy / deltaTotal, 1), 0) : 0
+            cores.append(coreUsage)
+            usage += coreUsage
         }
 
-        return usage / Double(current.count)
+        return (usage / Double(current.count), cores)
     }
 }
 

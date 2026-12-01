@@ -50,12 +50,19 @@ enum SafetySelfTest {
         let temp = FileManager.default.temporaryDirectory
             .appendingPathComponent("topo-selftest-\(UUID().uuidString)")
         let link = temp.appendingPathComponent("link")
+        let regularChild = temp.appendingPathComponent("ok.txt")
         try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        try? Data("ok".utf8).write(to: regularChild)
         try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: caches)
         check(
             "symlink rechazado",
             SafetyPolicy.validate(link, within: [temp]),
             expected: false
+        )
+        check(
+            "archivo normal bajo raíz con padre symlink (/var -> /private/var)",
+            SafetyPolicy.validate(regularChild, within: [temp]),
+            expected: true
         )
         try? FileManager.default.removeItem(at: temp)
 

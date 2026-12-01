@@ -13,7 +13,7 @@ final class CleanModel: ObservableObject {
 
         var size: Int64 { items.reduce(0) { $0 + $1.size } }
         var selectedSize: Int64 {
-            items.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.size }
+            items.reduce(0) { $0 + (selected.contains($1.id) ? $1.size : 0) }
         }
     }
 
@@ -29,7 +29,13 @@ final class CleanModel: ObservableObject {
     var totalSize: Int64 { rows.reduce(0) { $0 + $1.size } }
     var selectedSize: Int64 { rows.reduce(0) { $0 + $1.selectedSize } }
     var selectedCount: Int { rows.reduce(0) { $0 + $1.selected.count } }
+    var totalCount: Int { rows.reduce(0) { $0 + $1.items.count } }
+    var scannedCount: Int { rows.filter(\.scanned).count }
     var hasScanned: Bool { rows.contains { $0.scanned } }
+    var selectionFraction: Double {
+        guard totalSize > 0 else { return 0 }
+        return Double(selectedSize) / Double(totalSize)
+    }
 
     var reviewGroups: [ReviewGroup] {
         rows.compactMap { row in
@@ -50,24 +56,47 @@ final class CleanModel: ObservableObject {
             rows[index].error = nil
         }
 
+        let categories = rows.map(\.category)
         task?.cancel()
         task = Task { [weak self] in
             guard let self else { return }
-            let indices = Array(self.rows.indices)
-            for index in indices {
-                if Task.isCancelled { break }
-                let category = self.rows[index].category
-                let items = await Task.detached(priority: .utility) {
-                    CleanupEngine.scan(category)
-                }.value
-                if Task.isCancelled { break }
+            let maxConcurrent = 5
 
-                self.rows[index].items = items
-                self.rows[index].selected = category.isSensitive
-                    ? []
-                    : Set(items.map(\.id))
-                self.rows[index].scanned = true
+            await withTaskGroup(of: (Int, [CleanItem]).self) { group in
+                var nextIndex = 0
+                for _ in 0..<min(maxConcurrent, categories.count) {
+                    let index = nextIndex
+                    let category = categories[index]
+                    nextIndex += 1
+                    group.addTask(priority: .utility) {
+                        (index, CleanupEngine.scan(category))
+                    }
+                }
+
+                while let (index, items) = await group.next() {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+
+                    let category = categories[index]
+                    self.rows[index].items = items
+                    self.rows[index].selected = category.isSensitive
+                        ? []
+                        : Set(items.map(\.id))
+                    self.rows[index].scanned = true
+
+                    if nextIndex < categories.count {
+                        let upcomingIndex = nextIndex
+                        let upcomingCategory = categories[upcomingIndex]
+                        nextIndex += 1
+                        group.addTask(priority: .utility) {
+                            (upcomingIndex, CleanupEngine.scan(upcomingCategory))
+                        }
+                    }
+                }
             }
+
             self.isScanning = false
         }
     }
@@ -85,6 +114,14 @@ final class CleanModel: ObservableObject {
         rows[rowIndex].selected = row.selected.count == row.items.count
             ? []
             : Set(row.items.map(\.id))
+    }
+
+    func selectSafe() {
+        for index in rows.indices {
+            rows[index].selected = rows[index].category.isSensitive
+                ? []
+                : Set(rows[index].items.map(\.id))
+        }
     }
 
     func selectAll() {
@@ -108,33 +145,58 @@ final class CleanModel: ObservableObject {
         isCleaning = true
         let categories = Dictionary(uniqueKeysWithValues: CleanCategory.all.map { ($0.id, $0) })
 
-        Task {
+        Task { [weak self] in
             let report = await Task.detached(priority: .userInitiated) {
                 CleanupEngine.delete(items: selection, categories: categories)
             }.value
 
-            isCleaning = false
-            banner = report.summary
+            guard let self else { return }
+            self.isCleaning = false
+            self.banner = report.summary
             if !report.failures.isEmpty {
-                banner = report.summary + " " + report.failures.prefix(3).joined(separator: " · ")
+                self.banner = report.summary + " " + report.failures.prefix(3).joined(separator: " · ")
             }
-            scan()
+            self.scan()
         }
     }
 }
 
 struct CleanView: View {
-    @StateObject private var model = CleanModel()
-    @StateObject private var permissions = PermissionsModel()
+    @ObservedObject var model: CleanModel
+    @ObservedObject var permissions: PermissionsModel
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider().opacity(0.5)
+            SectionHeader(section: .clean) {
+                HStack(spacing: 8) {
+                    ActionButton(
+                        title: model.isScanning ? "Escaneando…" : "Escanear",
+                        symbol: "arrow.clockwise",
+                        tint: Palette.clean,
+                        filled: false,
+                        disabled: model.isScanning || model.isCleaning
+                    ) {
+                        model.scan()
+                    }
+
+                    ActionButton(
+                        title: model.isCleaning ? "Limpiando…" : "Revisar y limpiar",
+                        symbol: "checklist",
+                        tint: Palette.clean,
+                        disabled: model.selectedCount == 0 || model.isScanning || model.isCleaning
+                    ) {
+                        model.showingReview = true
+                    }
+                }
+            }
+
+            Divider().opacity(0.45)
             bodyContent
         }
         .onAppear {
-            if !model.hasScanned { model.scan() }
+            if !model.hasScanned && !model.isScanning {
+                model.scan()
+            }
         }
         .sheet(isPresented: $model.showingReview) {
             ReviewSheet(
@@ -146,81 +208,26 @@ struct CleanView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 7) {
-                    Image(systemName: Section.clean.symbol)
-                        .foregroundStyle(Palette.clean)
-                    Text(Section.clean.title)
-                        .font(.system(size: 19, weight: .semibold))
-                }
-                Text(Section.clean.subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            HStack(spacing: 8) {
-                ActionButton(
-                    title: model.isScanning ? "Escaneando…" : "Escanear",
-                    symbol: "arrow.clockwise",
-                    tint: Palette.clean,
-                    filled: false,
-                    disabled: model.isScanning || model.isCleaning
-                ) {
-                    model.scan()
-                }
-
-                ActionButton(
-                    title: model.isCleaning
-                        ? "Limpiando…"
-                        : "Revisar y limpiar",
-                    symbol: "checklist",
-                    tint: Palette.clean,
-                    disabled: model.selectedCount == 0 || model.isScanning || model.isCleaning
-                ) {
-                    model.showingReview = true
-                }
-            }
-        }
-        .padding(.horizontal, 22)
-        .padding(.top, 34)
-        .padding(.bottom, 14)
-    }
-
     @ViewBuilder
     private var bodyContent: some View {
         if !model.hasScanned && model.isScanning {
-            VStack(spacing: 12) {
+            VStack(spacing: 14) {
                 ProgressView()
-                Text("Analizando tu Mac…")
-                    .font(.system(size: 12))
+                    .controlSize(.regular)
+                Text("Analizando cachés y registros del Mac…")
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 16) {
                     PermissionBanner(model: permissions)
 
-                    summary
+                    heroSummary
 
                     if let banner = model.banner {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.seal.fill")
-                                .foregroundStyle(Palette.clean)
-                            Text(banner)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .padding(11)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Palette.clean.opacity(0.10))
-                        )
+                        BannerNotice(symbol: "checkmark.seal.fill", text: banner, tint: Palette.clean)
                     }
 
                     ForEach(CleanCategory.groups, id: \.self) { group in
@@ -230,49 +237,67 @@ struct CleanView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
             }
         }
     }
 
-    private var summary: some View {
-        Card {
-            HStack(spacing: 26) {
-                StatBlock(
-                    label: "Encontrado",
-                    value: model.totalSize.bytes,
-                    tint: .primary,
-                    caption: model.isScanning ? "escaneando…" : "\(model.rows.reduce(0) { $0 + $1.items.count }) elementos"
-                )
-                StatBlock(
-                    label: "Seleccionado",
-                    value: model.selectedSize.bytes,
-                    tint: Palette.clean,
-                    caption: "\(model.selectedCount) marcados"
-                )
-                Spacer()
-                VStack(alignment: .trailing, spacing: 7) {
-                    HStack(spacing: 2) {
-                        SplitAction(title: "Todo", symbol: "checkmark.circle.fill") {
-                            model.selectAll()
-                        }
-                        SplitAction(title: "Nada", symbol: "circle.slash") {
-                            model.selectNone()
-                        }
-                    }
-                    .padding(2)
-                    .background(
-                        Capsule().fill(Color.primary.opacity(0.05))
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(Palette.hairline, lineWidth: 1)
+    private var heroSummary: some View {
+        Card(padding: 18, tint: Palette.clean) {
+            VStack(spacing: 14) {
+                HStack(spacing: 20) {
+                    RingGauge(
+                        value: model.selectionFraction,
+                        tint: Palette.clean,
+                        size: 58,
+                        lineWidth: 6.5,
+                        label: "\(Int(model.selectionFraction * 100))%"
                     )
 
-                    Text("Los elementos sensibles llegan desmarcados.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                    HStack(spacing: 28) {
+                        StatBlock(
+                            label: "Para liberar",
+                            value: model.selectedSize.bytes,
+                            tint: Palette.clean,
+                            caption: "\(model.selectedCount) marcados"
+                        )
+
+                        StatBlock(
+                            label: "Total detectado",
+                            value: model.totalSize.bytes,
+                            tint: .primary,
+                            caption: model.isScanning
+                                ? "\(model.scannedCount)/\(model.rows.count) zonas"
+                                : "\(model.totalCount) elementos"
+                        )
+                    }
+
+                    Spacer(minLength: 12)
+
+                    VStack(alignment: .trailing, spacing: 7) {
+                        HStack(spacing: 2) {
+                            SplitAction(title: "Seguros", symbol: "shield.checkmark.fill", disabled: model.isScanning) {
+                                model.selectSafe()
+                            }
+                            SplitAction(title: "Todo", symbol: "checkmark.circle.fill", disabled: model.isScanning) {
+                                model.selectAll()
+                            }
+                            SplitAction(title: "Nada", symbol: "circle.slash", disabled: model.isScanning) {
+                                model.selectNone()
+                            }
+                        }
+                        .padding(3)
+                        .background(Capsule().fill(Color.primary.opacity(0.05)))
+                        .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
+
+                        Text("Los elementos sensibles llegan desmarcados.")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
+
+                MetricBar(value: model.selectionFraction, tint: Palette.clean, height: 5)
             }
         }
     }
@@ -287,51 +312,72 @@ struct CleanView: View {
                 Text(group)
                     .font(.system(size: 10.5, weight: .semibold))
                     .textCase(.uppercase)
-                    .tracking(0.6)
+                    .tracking(0.65)
                     .foregroundStyle(.secondary)
                 Spacer()
                 let size = indices.reduce(Int64(0)) { $0 + model.rows[$1].size }
                 if size > 0 {
                     Text(size.bytes)
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
             }
-            .padding(.leading, 2)
+            .padding(.horizontal, 4)
 
             Card(padding: 0) {
                 VStack(spacing: 0) {
                     ForEach(Array(indices.enumerated()), id: \.element) { offset, index in
                         if offset > 0 {
-                            Divider().opacity(0.4).padding(.leading, 48)
+                            Divider().opacity(0.4).padding(.leading, 54)
                         }
-                        rowView(index: index)
+                        CleanCategoryRowView(
+                            row: model.rows[index],
+                            isExpanded: model.expanded.contains(index),
+                            onToggleGroup: { model.toggleGroup(index) },
+                            onToggleExpand: {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                                    if model.expanded.contains(index) {
+                                        model.expanded.remove(index)
+                                    } else {
+                                        model.expanded.insert(index)
+                                    }
+                                }
+                            },
+                            onToggleItem: { item in model.toggle(index, item) }
+                        )
                     }
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func rowView(index: Int) -> some View {
-        let row = model.rows[index]
-        let isOn = row.items.isEmpty
-            ? false
-            : row.selected.count == row.items.count
+private struct CleanCategoryRowView: View {
+    let row: CleanModel.Row
+    let isExpanded: Bool
+    let onToggleGroup: () -> Void
+    let onToggleExpand: () -> Void
+    let onToggleItem: (CleanItem) -> Void
 
+    @StateObject private var hover = HoverBox()
+
+    private var isOn: Bool {
+        !row.items.isEmpty && row.selected.count == row.items.count
+    }
+
+    var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 11) {
-                Button {
-                    model.toggleGroup(index)
-                } label: {
+            HStack(spacing: 12) {
+                Button(action: onToggleGroup) {
                     CheckCircle(isOn: isOn, tint: row.category.tint)
                 }
                 .buttonStyle(.plain)
                 .disabled(row.items.isEmpty)
 
-                IconBadge(symbol: row.category.symbol, tint: row.category.tint, size: 26)
+                IconBadge(symbol: row.category.symbol, tint: row.category.tint, size: 28)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(row.category.title)
                             .font(.system(size: 12.5, weight: .medium))
@@ -353,10 +399,17 @@ struct CleanView: View {
                 if !row.scanned {
                     ProgressView().controlSize(.mini)
                 } else if row.size > 0 {
-                    Text(row.size.bytes)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.primary)
-                        .monospacedDigit()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(row.size.bytes)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                        if row.selected.count > 0 && row.selected.count < row.items.count {
+                            Text("\(row.selectedSize.bytes) marc.")
+                                .font(.system(size: 9.5, design: .rounded))
+                                .foregroundStyle(row.category.tint)
+                        }
+                    }
                 } else {
                     Text("Limpio")
                         .font(.system(size: 10.5, weight: .medium))
@@ -364,53 +417,49 @@ struct CleanView: View {
                 }
 
                 if !row.items.isEmpty {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            if model.expanded.contains(index) {
-                                model.expanded.remove(index)
-                            } else {
-                                model.expanded.insert(index)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: model.expanded.contains(index) ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
+                    Button(action: onToggleExpand) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Color.primary.opacity(hover.isOn ? 0.06 : 0.0)))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(hover.isOn ? Color.primary.opacity(0.025) : Color.clear)
             .contentShape(Rectangle())
-            .onTapGesture { model.toggleGroup(index) }
+            .onHover { hover.isOn = $0 }
+            .onTapGesture(perform: onToggleGroup)
 
-            if model.expanded.contains(index) {
+            if isExpanded {
                 VStack(spacing: 0) {
-                    ForEach(row.items.prefix(40)) { item in
-                        itemRow(item: item, rowIndex: index, tint: row.category.tint)
+                    ForEach(row.items.prefix(50)) { item in
+                        itemRow(item: item)
                     }
-                    if row.items.count > 40 {
-                        Text("+ \(row.items.count - 40) elementos más")
+                    if row.items.count > 50 {
+                        Text("+ \(row.items.count - 50) elementos más")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
-                            .padding(.vertical, 5)
+                            .padding(.vertical, 6)
                     }
                 }
-                .padding(.bottom, 6)
+                .padding(.bottom, 8)
+                .background(Color.primary.opacity(0.018))
             }
         }
     }
 
-    private func itemRow(item: CleanItem, rowIndex: Int, tint: Color) -> some View {
-        let isOn = model.rows[rowIndex].selected.contains(item.id)
+    private func itemRow(item: CleanItem) -> some View {
+        let itemOn = row.selected.contains(item.id)
         return HStack(spacing: 9) {
             Button {
-                model.toggle(rowIndex, item)
+                onToggleItem(item)
             } label: {
-                CheckCircle(isOn: isOn, tint: tint)
-                    .scaleEffect(0.85)
+                CheckCircle(isOn: itemOn, tint: row.category.tint)
+                    .scaleEffect(0.84)
             }
             .buttonStyle(.plain)
 
@@ -431,13 +480,14 @@ struct CleanView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
             } label: {
                 Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 9))
+                    .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
             }
             .buttonStyle(.plain)
+            .help("Mostrar en el Finder")
         }
-        .padding(.leading, 40)
-        .padding(.trailing, 12)
-        .padding(.vertical, 3)
+        .padding(.leading, 44)
+        .padding(.trailing, 14)
+        .padding(.vertical, 3.5)
     }
 }

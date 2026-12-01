@@ -119,6 +119,7 @@ enum AppScanner {
         var visited = Set<String>()
 
         for (url, kind, requiresAdmin) in candidates {
+            if Task.isCancelled { return result }
             guard visited.insert(url.path).inserted else { continue }
             guard fm.fileExists(atPath: url.path) else { continue }
             guard url.standardizedFileURL.path != app.bundleURL.standardizedFileURL.path else { continue }
@@ -132,11 +133,16 @@ enum AppScanner {
             )
         }
 
-        // Group Containers are prefixed with a team identifier, so match by suffix.
+        // Group Containers are prefixed with a team identifier or `group.`, so
+        // require exact suffix after `.` rather than a loose substring match.
         if let bundleID = app.bundleID, !bundleID.isEmpty {
             let groupRoot = home.appendingPathComponent("Library/Group Containers")
             if let groups = try? fm.contentsOfDirectory(at: groupRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                for group in groups where group.lastPathComponent.contains(bundleID) {
+                let suffix = "." + bundleID
+                for group in groups {
+                    if Task.isCancelled { return result }
+                    let folderName = group.lastPathComponent
+                    guard folderName == bundleID || folderName.hasSuffix(suffix) else { continue }
                     guard visited.insert(group.path).inserted else { continue }
                     result.append(
                         Leftover(

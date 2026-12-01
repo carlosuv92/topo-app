@@ -62,8 +62,18 @@ enum CleanupCLI {
         var total: Int64 = 0
         var items = 0
 
-        for category in CleanCategory.all {
-            let found = CleanupEngine.scan(category)
+        let categories = CleanCategory.all
+        var results = Array<[CleanItem]>(repeating: [], count: categories.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: categories.count) { index in
+            let found = CleanupEngine.scan(categories[index])
+            lock.lock()
+            results[index] = found
+            lock.unlock()
+        }
+
+        for (index, category) in categories.enumerated() {
+            let found = results[index]
             let size = found.reduce(Int64(0)) { $0 + $1.size }
             total += size
             items += found.count

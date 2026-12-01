@@ -42,7 +42,7 @@ enum DiskAnalyzer {
         limit: Int = 60
     ) -> [DiskEntry] {
         let fm = FileManager.default
-        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
 
         let skipped: [String] = [
             "/System",
@@ -50,6 +50,10 @@ enum DiskAnalyzer {
             "/Volumes",
             "/dev"
         ]
+        let rootPath = root.standardizedFileURL.path
+        let activeSkipped = skipped.filter {
+            rootPath == "/" || $0.hasPrefix(rootPath + "/") || rootPath.hasPrefix($0)
+        }
 
         guard let enumerator = fm.enumerator(
             at: root,
@@ -64,12 +68,17 @@ enum DiskAnalyzer {
         for case let url as URL in enumerator {
             counter += 1
             if counter % 512 == 0 && Task.isCancelled { break }
-            if skipped.contains(where: { url.path.hasPrefix($0) }) {
-                enumerator.skipDescendants()
-                continue
+            if !activeSkipped.isEmpty {
+                let path = url.path
+                if activeSkipped.contains(where: { path.hasPrefix($0) }) {
+                    enumerator.skipDescendants()
+                    continue
+                }
             }
 
-            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+            guard let values = try? url.resourceValues(forKeys: keys),
+                  values.isRegularFile == true
+            else { continue }
             let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
             guard size >= minSize else { continue }
 

@@ -13,10 +13,10 @@ struct ReviewSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().opacity(0.5)
+            Divider().opacity(0.45)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(groups) { group in
                         section(group)
                     }
@@ -24,19 +24,19 @@ struct ReviewSheet: View {
                 .padding(20)
             }
 
-            Divider().opacity(0.5)
+            Divider().opacity(0.45)
             footer
         }
-        .frame(width: 640, height: 560)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 660, height: 570)
+        .background(Palette.canvas)
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            IconBadge(symbol: "checklist", tint: Palette.clean, size: 32)
+        HStack(alignment: .center, spacing: 14) {
+            IconBadge(symbol: "checklist", tint: Palette.clean, size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Revisar antes de limpiar")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
                 Text("Esto es lo que se va a borrar. Nada se elimina hasta que confirmes.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -46,21 +46,23 @@ struct ReviewSheet: View {
                 Text(total.bytes)
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.clean)
+                    .monospacedDigit()
                 Text("\(itemCount) elementos")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 34)
+        .padding(.horizontal, 22)
+        .padding(.top, 24)
         .padding(.bottom, 14)
+        .background(.bar)
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(Palette.analyze)
                 Text("Se borra definitivamente: no pasa por la Papelera.")
                     .font(.system(size: 10.5))
@@ -71,6 +73,8 @@ struct ReviewSheet: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
 
             ActionButton(
                 title: "Eliminar \(total.bytes)",
@@ -81,44 +85,46 @@ struct ReviewSheet: View {
                 onConfirm()
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 22)
         .padding(.vertical, 14)
+        .background(.bar)
     }
 
     private func section(_ group: ReviewGroup) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: group.category.symbol)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(group.category.tint)
                 Text(group.category.title)
                     .font(.system(size: 10.5, weight: .semibold))
                     .textCase(.uppercase)
-                    .tracking(0.5)
+                    .tracking(0.55)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(group.total.bytes)
+                Text("\(group.items.count) elem. · \(group.total.bytes)")
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
             }
+            .padding(.horizontal, 2)
 
-            Card(padding: 0) {
-                VStack(spacing: 0) {
+            Card(padding: 0, cornerRadius: 12) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(group.items.enumerated()), id: \.element.id) { offset, item in
-                        if offset > 0 { Divider().opacity(0.35) }
+                        if offset > 0 { Divider().opacity(0.35).padding(.leading, 32) }
                         HStack(spacing: 9) {
                             Image(systemName: "doc")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.quaternary)
-                                .frame(width: 12)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 14)
 
-                            VStack(alignment: .leading, spacing: 0) {
+                            VStack(alignment: .leading, spacing: 1) {
                                 Text(item.name)
                                     .font(.system(size: 11, weight: .medium))
                                     .lineLimit(1)
-                                Text(item.url.path.replacingOccurrences(of: Paths.home.path, with: "~"))
-                                    .font(.system(size: 9))
+                                Text(PathsCache.abbreviated(item.url.path))
+                                    .font(.system(size: 9.5))
                                     .foregroundStyle(.tertiary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -127,12 +133,12 @@ struct ReviewSheet: View {
                             Spacer()
 
                             Text(item.size.bytes)
-                                .font(.system(size: 10, design: .rounded))
+                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                     }
                 }
             }

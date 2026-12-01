@@ -40,21 +40,33 @@ enum CleanupEngine {
                 )
 
             case .contents:
+                let keys: [URLResourceKey] = [
+                    .isDirectoryKey,
+                    .isRegularFileKey,
+                    .totalFileAllocatedSizeKey,
+                    .fileAllocatedSizeKey
+                ]
                 guard let children = try? fm.contentsOfDirectory(
                     at: root,
-                    includingPropertiesForKeys: [.isDirectoryKey],
+                    includingPropertiesForKeys: keys,
                     options: []
                 ) else { continue }
 
                 for child in children {
                     if Task.isCancelled { break }
-                    let size = size(of: child)
-                    guard size > 0 else { continue }
+                    let values = try? child.resourceValues(forKeys: Set(keys))
+                    let childSize: Int64
+                    if values?.isRegularFile == true {
+                        childSize = Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
+                    } else {
+                        childSize = size(of: child, knownIsDirectory: values?.isDirectory)
+                    }
+                    guard childSize > 0 else { continue }
                     items.append(
                         CleanItem(
                             url: child,
                             name: child.lastPathComponent,
-                            size: size,
+                            size: childSize,
                             categoryID: category.id
                         )
                     )
@@ -66,18 +78,24 @@ enum CleanupEngine {
     }
 
     /// Allocated size of a file or an entire directory tree.
-    static func size(of url: URL) -> Int64 {
+    static func size(of url: URL, knownIsDirectory: Bool? = nil) -> Int64 {
         let fm = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
-
         let keys: Set<URLResourceKey> = [
             .totalFileAllocatedSizeKey,
             .fileAllocatedSizeKey,
             .isRegularFileKey
         ]
 
-        if !isDirectory.boolValue {
+        let isDir: Bool
+        if let knownIsDirectory {
+            isDir = knownIsDirectory
+        } else {
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
+            isDir = isDirectory.boolValue
+        }
+
+        if !isDir {
             let values = try? url.resourceValues(forKeys: keys)
             return Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
         }
@@ -156,6 +174,8 @@ enum CleanupEngine {
     }
 }
 
+private let topoByteCountStyle = ByteCountFormatStyle(style: .file)
+
 extension Int64 {
-    var bytes: String { formatted(.byteCount(style: .file)) }
+    var bytes: String { topoByteCountStyle.format(self) }
 }

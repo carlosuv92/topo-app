@@ -24,14 +24,19 @@ enum Uninstaller {
             Thread.sleep(forTimeInterval: 1.2)
         }
 
-        var adminLeftovers: [Leftover] = []
+        var targets: [(url: URL, knownSize: Int64)] = [
+            (app.bundleURL, app.size)
+        ]
+        for leftover in leftovers where !leftover.requiresAdmin {
+            targets.append((leftover.url, leftover.size))
+        }
+        let adminLeftovers = leftovers.filter(\.requiresAdmin)
 
-        var targets: [URL] = [app.bundleURL]
-        targets.append(contentsOf: leftovers.filter { !$0.requiresAdmin }.map(\.url))
-        adminLeftovers = leftovers.filter(\.requiresAdmin)
-
-        for url in targets {
+        for target in targets {
+            let url = target.url
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            // Measure before moving/removing; after trashing, the original URL no longer exists.
+            let freedSize = target.knownSize > 0 ? target.knownSize : CleanupEngine.size(of: url)
             do {
                 if moveToTrash {
                     try FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -39,7 +44,7 @@ enum Uninstaller {
                     try FileManager.default.removeItem(at: url)
                 }
                 report.trashed += 1
-                report.freed += CleanupEngine.size(of: url)
+                report.freed += freedSize
             } catch {
                 report.failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
