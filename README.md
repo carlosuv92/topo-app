@@ -130,11 +130,11 @@ Abre una hoja con:
 Nada se elimina hasta pulsar *Eliminar*. Las desinstalaciones de apps sí van a
 la Papelera y se pueden recuperar.
 
-**Detalle por categoría.** Cada fila tiene un botón con forma de ojo que abre
-el contenido de *esa* categoría en modo lectura: rutas, tamaños y un acceso
-directo al Finder por archivo. Sirve para inspeccionar antes de decidir, sin
-marcar nada ni entrar en el flujo de limpieza. El panel se ajusta a la cantidad
-de archivos y solo tiene un botón para cerrar.
+**Detalle por categoría.** Clic derecho sobre una fila de *Limpieza* →
+*Ver detalle* abre el contenido de esa categoría en modo lectura: rutas,
+tamaños y un acceso directo al Finder por archivo. Sirve para inspeccionar
+antes de decidir, sin marcar nada ni entrar en el flujo de limpieza. El panel
+se ajusta a la cantidad de archivos y solo tiene un botón para cerrar.
 
 ## Permisos
 

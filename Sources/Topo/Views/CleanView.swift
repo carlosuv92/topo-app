@@ -449,31 +449,17 @@ private struct CleanCategoryRowView: View {
                 }
 
                 if !row.items.isEmpty {
-                    HStack(spacing: 2) {
-                        Button(action: onInspect) {
-                            Image(systemName: "eye")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 22, height: 22)
-                                .background(
-                                    Circle().fill(Color.primary.opacity(hover.isOn ? 0.06 : 0.0))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Ver detalle de esta categoría")
-
-                        Button(action: onToggleExpand) {
-                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 22, height: 22)
-                                .background(
-                                    Circle().fill(Color.primary.opacity(hover.isOn ? 0.06 : 0.0))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(isExpanded ? "Contraer" : "Desplegar en la lista")
+                    Button(action: onToggleExpand) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(
+                                Circle().fill(Color.primary.opacity(hover.isOn ? 0.06 : 0.0))
+                            )
                     }
+                    .buttonStyle(.plain)
+                    .help(isExpanded ? "Contraer" : "Desplegar en la lista")
                 }
             }
             .padding(.horizontal, 14)
@@ -482,6 +468,14 @@ private struct CleanCategoryRowView: View {
             .contentShape(Rectangle())
             .onHover { hover.isOn = $0 }
             .onTapGesture(perform: onToggleGroup)
+            .contextMenu {
+                if !row.items.isEmpty {
+                    Button("Ver detalle de esta categoría", action: onInspect)
+                    Button("Desplegar en la lista", action: onToggleExpand)
+                    Divider()
+                    Button(isOn ? "Desmarcar todo" : "Marcar todo", action: onToggleGroup)
+                }
+            }
 
             if isExpanded {
                 VStack(spacing: 0) {
