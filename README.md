@@ -48,8 +48,8 @@ El paquete coloca:
 ### Desde el código
 
 ```bash
-make pkg                      # genera dist/topo-0.1.0.pkg
-open dist/topo-0.1.0.pkg      # doble clic → Instalar
+make pkg                      # genera dist/topo-0.1.1.pkg
+open dist/topo-0.1.1.pkg      # doble clic → Instalar
 ```
 
 Alternativa sin `.pkg`:
@@ -130,6 +130,12 @@ Abre una hoja con:
 Nada se elimina hasta pulsar *Eliminar*. Las desinstalaciones de apps sí van a
 la Papelera y se pueden recuperar.
 
+**Detalle por categoría.** Cada fila tiene un botón con forma de ojo que abre
+el contenido de *esa* categoría en modo lectura: rutas, tamaños y un acceso
+directo al Finder por archivo. Sirve para inspeccionar antes de decidir, sin
+marcar nada ni entrar en el flujo de limpieza. El panel se ajusta a la cantidad
+de archivos y solo tiene un botón para cerrar.
+
 ## Permisos
 
 Topo arranca sin pedir nada porque solo toca cachés y registros del usuario.
@@ -209,10 +215,10 @@ Cada versión se publica como *release* con tres adjuntos:
 
 ```bash
 make pkg                                        # construye el .pkg
-ditto -c -k --keepParent dist/Topo.app dist/Topo-0.1.0.zip
-shasum -a 256 dist/topo-0.1.0.pkg dist/Topo-0.1.0.zip > dist/SHA256SUMS.txt
-gh release create v0.1.0 dist/topo-0.1.0.pkg dist/Topo-0.1.0.zip dist/SHA256SUMS.txt \
-  --title "Topo 0.1.0" --notes-file NOTAS.md
+ditto -c -k --keepParent dist/Topo.app dist/Topo-0.1.1.zip
+shasum -a 256 dist/topo-0.1.1.pkg dist/Topo-0.1.1.zip > dist/SHA256SUMS.txt
+gh release create v0.1.1 dist/topo-0.1.1.pkg dist/Topo-0.1.1.zip dist/SHA256SUMS.txt \
+  --title "Topo 0.1.1" --notes-file NOTAS.md
 ```
 
 - La app se firma **ad-hoc** en `Scripts/bundle.sh`: macOS mantiene estable la

@@ -22,7 +22,21 @@ final class CleanModel: ObservableObject {
     @Published var isCleaning = false
     @Published var banner: String?
     @Published var expanded: Set<Int> = []
-    @Published var showingReview = false
+    @Published var review: ReviewState?
+
+    /// Qué se está mostrando en el panel: la selección para limpiar o el
+    /// detalle de una categoría concreta (solo lectura).
+    enum ReviewState: Identifiable {
+        case selection
+        case category(ReviewGroup)
+
+        var id: String {
+            switch self {
+            case .selection: return "selection"
+            case .category(let group): return "category-\(group.category.id)"
+            }
+        }
+    }
 
     private var task: Task<Void, Never>?
 
@@ -185,7 +199,7 @@ struct CleanView: View {
                         tint: Palette.clean,
                         disabled: model.selectedCount == 0 || model.isScanning || model.isCleaning
                     ) {
-                        model.showingReview = true
+                        model.review = .selection
                     }
                 }
             }
@@ -198,12 +212,21 @@ struct CleanView: View {
                 model.scan()
             }
         }
-        .sheet(isPresented: $model.showingReview) {
-            ReviewSheet(
-                groups: model.reviewGroups,
-                total: model.selectedSize
-            ) {
-                model.clean()
+        .sheet(item: $model.review) { state in
+            switch state {
+            case .selection:
+                ReviewSheet(
+                    groups: model.reviewGroups,
+                    total: model.selectedSize,
+                    mode: .confirm,
+                    onConfirm: { model.clean() }
+                )
+            case .category(let group):
+                ReviewSheet(
+                    groups: [group],
+                    total: group.total,
+                    mode: .inspect
+                )
             }
         }
     }
@@ -344,7 +367,15 @@ struct CleanView: View {
                                     }
                                 }
                             },
-                            onToggleItem: { item in model.toggle(index, item) }
+                            onToggleItem: { item in model.toggle(index, item) },
+                            onInspect: {
+                                model.review = .category(
+                                    ReviewGroup(
+                                        category: model.rows[index].category,
+                                        items: model.rows[index].items
+                                    )
+                                )
+                            }
                         )
                     }
                 }
@@ -359,6 +390,7 @@ private struct CleanCategoryRowView: View {
     let onToggleGroup: () -> Void
     let onToggleExpand: () -> Void
     let onToggleItem: (CleanItem) -> Void
+    let onInspect: () -> Void
 
     @StateObject private var hover = HoverBox()
 
@@ -417,14 +449,31 @@ private struct CleanCategoryRowView: View {
                 }
 
                 if !row.items.isEmpty {
-                    Button(action: onToggleExpand) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.primary.opacity(hover.isOn ? 0.06 : 0.0)))
+                    HStack(spacing: 2) {
+                        Button(action: onInspect) {
+                            Image(systemName: "eye")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    Circle().fill(Color.primary.opacity(hover.isOn ? 0.06 : 0.0))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Ver detalle de esta categoría")
+
+                        Button(action: onToggleExpand) {
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    Circle().fill(Color.primary.opacity(hover.isOn ? 0.06 : 0.0))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(isExpanded ? "Contraer" : "Desplegar en la lista")
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 14)

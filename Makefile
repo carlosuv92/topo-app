@@ -12,7 +12,7 @@ SHELL := /bin/bash
 APP := Topo
 CLI := topo
 DIST := dist/$(APP).app
-VERSION := 0.1.0
+VERSION := 0.1.1
 
 .PHONY: all build app icon run test pkg install clean help
 

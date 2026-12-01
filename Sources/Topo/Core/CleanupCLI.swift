@@ -3,7 +3,7 @@ import Foundation
 /// Modo sin interfaz para verificar el motor de limpieza.
 /// Uso: topo --scan
 enum CleanupCLI {
-    static let version = "0.1.0"
+    static let version = "0.1.1"
 
     static func help() {
         print(
